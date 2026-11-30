@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Earshot</title>
+<meta name="theme-color" content="#0f3d3e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Earshot">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="icon" href="icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#071a1a);--panel:light-dark(#f2f7f6,#0e2828);--ink:light-dark(#0b1f1f,#e8f3f1);--mute:light-dark(#4d6463,#9db5b2);--line:light-dark(#d5e2e0,#1f3e3d);--teal:light-dark(#0f6b6c,#4fd1c5);--red:light-dark(#d7263d,#ff5d6c);--hl:light-dark(#fff1b8,#3a3410)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px 14px;min-height:44px}
+button:hover{border-color:var(--teal)}
+button.primary{background:var(--teal);color:var(--bg);border-color:var(--teal);font-weight:600}
+button.rec{background:var(--red);border-color:var(--red);color:#fff;font-weight:600}
+input,textarea{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg);font-size:16px;width:100%}
+.app{display:grid;grid-template-rows:auto 1fr;height:100%}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px max(4vw,16px,env(safe-area-inset-right,0px)) 12px max(4vw,16px,env(safe-area-inset-left,0px));padding-top:calc(12px + env(safe-area-inset-top,0px));border-bottom:1px solid var(--line)}
+header h1{font-size:24px;font-weight:800;letter-spacing:-.02em;margin:0 auto 0 0}
+main{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);overflow:hidden}
+#list{border-right:1px solid var(--line);overflow-y:auto;padding:12px 16px}
+#detail{overflow-y:auto;padding:20px max(4vw,16px,env(safe-area-inset-right,0px)) 40px 24px}
+.item{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:12px 4px;background:none}
+.item.on{background:var(--panel)}
+.item b{display:block;font-weight:600}
+.item small,.mute{color:var(--mute);font-size:14px}
+.hit{font-size:14px;color:var(--mute);margin-top:4px}
+mark{background:var(--hl);color:inherit}
+.empty{color:var(--mute);padding:40px 0;max-width:46ch}
+.panel{background:var(--panel);border-radius:14px;padding:16px;margin:16px 0}
+h2{font-size:32px;line-height:1.1;letter-spacing:-.02em;margin:0 0 6px;font-weight:800}
+h3{font-size:17px;margin:0 0 10px}
+#title{font-size:28px;font-weight:800;border:0;padding:0;background:none;letter-spacing:-.02em}
+audio{width:100%;margin-top:8px}
+.speakers{display:flex;flex-wrap:wrap;gap:10px}
+.spk{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);min-width:140px}
+.spk .bar{height:6px;border-radius:3px;background:currentColor;opacity:.8}
+.utt{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;padding:8px;border-radius:10px;cursor:pointer}
+.utt:hover{background:var(--panel)}
+.utt.now{background:var(--hl)}
+.utt .who{font-weight:600;font-size:14px;white-space:nowrap}
+.utt .t{font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.bm{font-size:14px;color:var(--red);font-weight:600;padding:4px 8px}
+.summary{white-space:pre-wrap}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#recbar{position:fixed;left:0;right:0;bottom:0;background:var(--ink);color:var(--bg);display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:center;padding:14px 16px calc(14px + env(safe-area-inset-bottom,0px))}
+#recbar[hidden]{display:none}
+#recbar .clock{font-size:28px;font-weight:800;font-variant-numeric:tabular-nums}
+#recbar button{background:transparent;color:var(--bg);border-color:var(--bg)}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--red);animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.25}}
+@media(prefers-reduced-motion:reduce){.dot{animation:none}}
+dialog{border:1px solid var(--line);border-radius:16px;background:var(--bg);color:var(--ink);max-width:min(520px,92vw);padding:20px}
+dialog::backdrop{background:rgb(0 0 0/.45)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.chips button{min-height:36px;padding:6px 12px;border-radius:18px}
+.status{padding:10px 12px;border-radius:10px;background:var(--panel);font-size:14px}
+.back{display:none}
+@media(max-width:720px){main{grid-template-columns:1fr}#list{border-right:0}main.showdetail #list{display:none}main:not(.showdetail) #detail{display:none}.back{display:inline-flex}header{gap:8px}header h1{font-size:20px}header button{padding:8px 10px}#detail{padding-left:max(4vw,16px)}h2{font-size:28px}}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <h1>Earshot</h1>
+  <button class="rec" id="recBtn">● Record</button>
+  <label class="row"><button type="button" id="importBtn">Import</button><input type="file" id="file" accept="audio/*,video/*,.m4a,.mp3,.wav" hidden></label>
+  <button id="setBtn" aria-label="Settings">⚙︎</button>
+</header>
+<main id="main">
+  <section id="list">
+    <input id="q" type="search" placeholder="Search every meeting" autocomplete="off">
+    <div id="items"></div>
+  </section>
+  <section id="detail"></section>
+</main>
+</div>
+
+<div id="recbar" hidden>
+  <span class="dot"></span><span class="clock" id="clock">0:00</span>
+  <button id="markBtn">Bookmark</button>
+  <button id="stopBtn">Stop and save</button>
+  <span id="lockNote" style="font-size:13px;width:100%;text-align:center">Keep this screen open. iPhone pauses web recording when locked.</span>
+</div>
+
+<dialog id="setDlg">
+  <form method="dialog">
+    <h3>Settings</h3>
+    <p class="mute">Your AssemblyAI key stays in this browser on this device only. Get it from your AssemblyAI dashboard.</p>
+    <input id="keyIn" type="password" placeholder="AssemblyAI API key" autocomplete="off">
+    <h3 style="margin-top:18px">People I meet with</h3>
+    <p class="mute">Names here show up as one-tap choices when you label speakers.</p>
+    <div class="chips" id="peopleChips"></div>
+    <div class="row"><input id="personIn" placeholder="Add a name" style="flex:1"><button type="button" id="addPerson">Add</button></div>
+    <div class="row" style="margin-top:18px;justify-content:flex-end"><button value="cancel">Close</button><button class="primary" id="saveSet" value="ok">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="spkDlg">
+  <form method="dialog">
+    <h3 id="spkTitle">Who is this?</h3>
+    <p class="mute" id="spkSample"></p>
+    <div class="chips" id="spkChips"></div>
+    <div class="row"><input id="spkIn" placeholder="Or type a name" style="flex:1"><button class="primary" id="spkOk" value="ok">Save</button></div>
+  </form>
+</dialog>
+
+<script>
+{
+const API = 'https://api.assemblyai.com/v2';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ls = {get(k, d){try{const v = localStorage.getItem(k);return v == null ? d : JSON.parse(v)}catch{return d}}, set(k, v){try{localStorage.setItem(k, JSON.stringify(v))}catch{}}};
+const fmt = ms => {const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0');return h ? `${h}:${String(m).padStart(2,'0')}:${x}` : `${m}:${x}`};
+const COLORS = ['#0f6b6c', '#d7263d', '#7a4bd1', '#d98a00', '#2d6cdf', '#3c8d2f', '#b8487f', '#5b6770'];
+
+// ---------- storage (IndexedDB) ----------
+let dbp;
+const db = () => dbp ??= new Promise((res, rej) => {
+  const r = indexedDB.open('earshot', 1);
+  r.onupgradeneeded = () => {r.result.createObjectStore('meta', {keyPath: 'id'});r.result.createObjectStore('audio')};
+  r.onsuccess = () => res(r.result);r.onerror = () => rej(r.error);
+});
+const tx = async (store, mode, fn) => {const d = await db();return new Promise((res, rej) => {const t = d.transaction(store, mode), s = t.objectStore(store), r = fn(s);t.oncomplete = () => res(r?.result);t.onerror = () => rej(t.error)})};
+const putMeta = m => tx('meta', 'readwrite', s => s.put(m));
+const allMeta = () => tx('meta', 'readonly', s => s.getAll());
+const putAudio = (id, b) => tx('audio', 'readwrite', s => s.put(b, id));
+const getAudio = id => tx('audio', 'readonly', s => s.get(id));
+const delAll = id => Promise.all([tx('meta', 'readwrite', s => s.delete(id)), tx('audio', 'readwrite', s => s.delete(id))]);
+
+let recs = [], cur = null, people = ls.get('people', []);
+
+async function refresh(){recs = (await allMeta()).sort((a, b) => b.created - a.created);renderList()}
+
+// ---------- list + search ----------
+function renderList(){
+  const q = $('#q').value.trim().toLowerCase();
+  const rows = recs.map(r => {
+    let hit = '';
+    if (q){
+      const inTitle = r.title.toLowerCase().includes(q);
+      const u = (r.utterances || []).find(u => u.text.toLowerCase().includes(q));
+      if (!inTitle && !u) return '';
+      if (u){const i = u.text.toLowerCase().indexOf(q), a = Math.max(0, i - 40);
+        hit = `<div class="hit">${esc(name(r, u.speaker))}: …${esc(u.text.slice(a, i))}<mark>${esc(u.text.slice(i, i + q.length))}</mark>${esc(u.text.slice(i + q.length, i + q.length + 60))}…</div>`}
+    }
+    return `<button class="item${cur?.id === r.id ? ' on' : ''}" data-id="${esc(r.id)}" data-ms="${q && hit ? (r.utterances.find(u => u.text.toLowerCase().includes(q)).start) : ''}"><b>${esc(r.title)}</b><small>${new Date(r.created).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})} · ${fmt(r.duration || 0)} · ${esc(statusLabel(r))}</small>${hit}</button>`;
+  }).join('');
+  $('#items').innerHTML = rows || `<p class="empty">${q ? 'Nothing matches that.' : 'No recordings yet. Hit Record, or import a Voice Memo.'}</p>`;
+}
+const statusLabel = r => ({new: 'not transcribed', uploading: 'uploading', queued: 'transcribing', processing: 'transcribing', completed: 'transcribed', error: 'failed'})[r.status] || r.status;
+$('#q').oninput = renderList;
+$('#items').onclick = e => {const b = e.target.closest('.item');if (b) open(b.dataset.id, b.dataset.ms ? +b.dataset.ms : null)};
+
+// ---------- detail ----------
+const name = (r, spk) => r.names?.[spk] || `Speaker ${spk}`;
+const color = (r, spk) => COLORS[Object.keys(r.talk || {}).sort().indexOf(spk) % COLORS.length] || COLORS[0];
+let audioUrl;
+
+async function open(id, seekMs){
+  cur = recs.find(r => r.id === id);if (!cur) return;
+  $('#main').classList.add('showdetail');renderList();
+  const blob = await getAudio(id);
+  if (audioUrl) URL.revokeObjectURL(audioUrl);
+  audioUrl = blob ? URL.createObjectURL(blob) : '';
+  renderDetail();
+  if (seekMs != null) seek(seekMs);
+}
+
+function renderDetail(){
+  const r = cur, d = $('#detail');
+  if (!r){d.innerHTML = `<div class="empty"><h2>Your meetings, word for word.</h2><p>Record here on your computer. On iPhone, record in Voice Memos (it keeps going with the screen locked), then tap Import audio. Add your AssemblyAI key in Settings to transcribe.</p></div>`;return}
+  const total = Object.values(r.talk || {}).reduce((a, b) => a + b, 0) || 1;
+  const spk = Object.keys(r.talk || {}).sort().map(s => `<button type="button" class="spk" data-spk="${esc(s)}" style="color:${color(r, s)}"><span style="color:var(--ink);font-weight:600">${esc(name(r, s))}</span><span class="mute">${Math.round(r.talk[s] / total * 100)}% · ${fmt(r.talk[s])} · tap to rename</span><span class="bar" style="width:${Math.max(6, r.talk[s] / total * 120)}px"></span></button>`).join('');
+  const bms = (r.bookmarks || []).slice().sort((a, b) => a - b);
+  let bi = 0;
+  const utts = (r.utterances || []).map((u, i) => {
+    let pre = '';
+    while (bi < bms.length && bms[bi] <= u.end){pre += `<div class="bm" data-ms="${bms[bi]}">⚑ Bookmark at ${fmt(bms[bi])}</div>`;bi++}
+    return pre + `<div class="utt" data-i="${i}" data-ms="${u.start}"><span class="who" style="color:${color(r, u.speaker)}">${esc(name(r, u.speaker))}</span><span>${esc(u.text)}</span><span class="t">${fmt(u.start)}</span></div>`;
+  }).join('');
+  d.innerHTML = `
+    <button class="back" id="back">← All meetings</button>
+    <input id="title" value="${esc(r.title)}" aria-label="Title">
+    <div class="mute">${new Date(r.created).toLocaleString([], {dateStyle: 'full', timeStyle: 'short'})} · ${fmt(r.duration || 0)}</div>
+    ${audioUrl ? `<audio id="player" controls preload="metadata" src="${audioUrl}"></audio>` : ''}
+    <div class="row" style="margin-top:10px">
+      ${r.status === 'completed' ? '' : `<button class="primary" id="txBtn" ${['uploading', 'queued', 'processing'].includes(r.status) ? 'disabled' : ''}>${r.status === 'error' ? 'Try transcribing again' : 'Transcribe'}</button>`}
+      ${r.status === 'completed' ? `<button id="expTxt">Export text</button><button id="copyBtn">Copy transcript</button>` : ''}
+      <button id="delBtn">Delete</button>
+    </div>
+    ${r.status === 'error' ? `<p class="status">Transcription failed: ${esc(r.error)}</p>` : ''}
+    ${['uploading', 'queued', 'processing'].includes(r.status) ? `<p class="status">Transcribing. A one-hour meeting usually takes a few minutes. You can leave this page open and look at other things.</p>` : ''}
+    ${spk ? `<div class="panel"><h3>Who talked</h3><div class="speakers">${spk}</div></div>` : ''}
+    ${r.summary ? `<div class="panel"><h3>Summary</h3><div class="summary">${esc(r.summary)}</div></div>` : ''}
+    ${utts ? `<h3 style="margin-top:20px">Transcript</h3><p class="mute">Tap any line to jump there.</p><div id="utts">${utts}</div>` : (bms.length ? `<div class="panel"><h3>Bookmarks</h3>${bms.map(b => `<div class="bm" data-ms="${b}">⚑ ${fmt(b)}</div>`).join('')}</div>` : '')}`;
+  $('#back').onclick = () => {$('#main').classList.remove('showdetail')};
+  $('#title').onchange = e => {r.title = e.target.value.trim() || 'Untitled meeting';putMeta(r);renderList()};
+  $('#txBtn') && ($('#txBtn').onclick = () => transcribe(r));
+  $('#delBtn').onclick = () => {const b = $('#delBtn');if (b.dataset.sure){delAll(r.id).then(() => {cur = null;renderDetail();refresh();$('#main').classList.remove('showdetail')})}else{b.dataset.sure = 1;b.textContent = 'Tap again to delete for good'}};
+  $('#expTxt') && ($('#expTxt').onclick = () => {const a = document.createElement('a');a.href = URL.createObjectURL(new Blob([asText(r)], {type: 'text/plain'}));a.download = r.title.replace(/[^\w\- ]+/g, '') + '.txt';a.click()});
+  $('#copyBtn') && ($('#copyBtn').onclick = e => navigator.clipboard.writeText(asText(r)).then(() => e.target.textContent = 'Copied', () => e.target.textContent = 'Copy failed'));
+  d.querySelectorAll('.spk').forEach(b => b.onclick = () => renameSpeaker(r, b.dataset.spk));
+  d.querySelectorAll('[data-ms]').forEach(el => el.onclick = () => seek(+el.dataset.ms));
+  const p = $('#player');
+  if (p) p.ontimeupdate = () => {
+    const ms = p.currentTime * 1000;
+    d.querySelectorAll('.utt.now').forEach(e => e.classList.remove('now'));
+    const i = (r.utterances || []).findIndex(u => ms >= u.start && ms < u.end);
+    if (i >= 0) d.querySelector(`.utt[data-i="${i}"]`)?.classList.add('now');
+  };
+}
+function seek(ms){const p = $('#player');if (!p) return;p.currentTime = ms / 1000;p.play().catch(() => {});const el = [...document.querySelectorAll('.utt')].find(e => +e.dataset.ms >= ms - 50);el?.scrollIntoView({block: 'center', behavior: 'smooth'})}
+const asText = r => `${r.title}\n${new Date(r.created).toLocaleString()}\n\n${r.summary ? 'SUMMARY\n' + r.summary + '\n\n' : ''}TRANSCRIPT\n` + (r.utterances || []).map(u => `[${fmt(u.start)}] ${name(r, u.speaker)}: ${u.text}`).join('\n');
+
+// ---------- speaker naming ----------
+function renameSpeaker(r, spk){
+  const sample = (r.utterances || []).filter(u => u.speaker === spk).sort((a, b) => b.text.length - a.text.length)[0];
+  $('#spkTitle').textContent = `Who is ${name(r, spk)}?`;
+  $('#spkSample').textContent = sample ? `“${sample.text.slice(0, 160)}${sample.text.length > 160 ? '…' : ''}”` : '';
+  $('#spkIn').value = r.names?.[spk] || '';
+  $('#spkChips').innerHTML = people.map(p => `<button type="button" data-p="${esc(p)}">${esc(p)}</button>`).join('');
+  $('#spkChips').onclick = e => {const b = e.target.closest('button');if (b){$('#spkIn').value = b.dataset.p;$('#spkOk').click()}};
+  const dlg = $('#spkDlg');
+  dlg.onclose = () => {
+    if (dlg.returnValue !== 'ok') return;
+    const n = $('#spkIn').value.trim();
+    r.names = r.names || {};
+    if (n){r.names[spk] = n;if (!people.includes(n)){people.push(n);ls.set('people', people)}} else delete r.names[spk];
+    putMeta(r);renderDetail();renderList();
+  };
+  dlg.returnValue = '';dlg.showModal();
+}
+
+// ---------- settings ----------
+function renderPeople(){$('#peopleChips').innerHTML = people.map(p => `<button type="button" data-p="${esc(p)}">${esc(p)} ✕</button>`).join('') || '<span class="mute">None yet.</span>'}
+$('#setBtn').onclick = () => {$('#keyIn').value = ls.get('key', '');renderPeople();$('#setDlg').showModal()};
+$('#peopleChips').onclick = e => {const b = e.target.closest('button');if (b){people = people.filter(p => p !== b.dataset.p);ls.set('people', people);renderPeople()}};
+$('#addPerson').onclick = () => {const n = $('#personIn').value.trim();if (n && !people.includes(n)){people.push(n);ls.set('people', people)}$('#personIn').value = '';renderPeople()};
+$('#setDlg').onclose = () => {if ($('#setDlg').returnValue === 'ok') ls.set('key', $('#keyIn').value.trim())};
+
+// ---------- transcription (AssemblyAI) ----------
+async function transcribe(r){
+  const key = ls.get('key', '');
+  if (!key){$('#setBtn').click();return}
+  const save = async patch => {Object.assign(r, patch);await putMeta(r);if (cur?.id === r.id) renderDetail();renderList()};
+  try{
+    let tid = r.tid;
+    if (!tid){
+      await save({status: 'uploading', error: ''});
+      const blob = await getAudio(r.id);
+      const up = await fetch(API + '/upload', {method: 'POST', headers: {authorization: key}, body: blob});
+      if (!up.ok) throw new Error(up.status === 401 ? 'AssemblyAI did not accept the key. Check it in Settings.' : 'Upload failed (' + up.status + ')');
+      const {upload_url} = await up.json();
+      const job = await fetch(API + '/transcript', {method: 'POST', headers: {authorization: key, 'content-type': 'application/json'},
+        body: JSON.stringify({audio_url: upload_url, speaker_labels: true, summarization: true, summary_model: 'informative', summary_type: 'bullets'})});
+      const j = await job.json();
+      if (!job.ok) throw new Error(j.error || 'Could not start transcription (' + job.status + ')');
+      tid = j.id;await save({tid, status: 'queued'});
+    }
+    while (true){
+      await new Promise(s => setTimeout(s, 4000));
+      const res = await fetch(API + '/transcript/' + tid, {headers: {authorization: key}});
+      const j = await res.json();
+      if (j.status === 'error') throw Object.assign(new Error(j.error || 'Transcription failed'), {fatal: true});
+      if (j.status !== 'completed'){if (r.status !== j.status) await save({status: j.status});continue}
+      const utterances = (j.utterances || []).map(u => ({speaker: u.speaker, start: u.start, end: u.end, text: u.text}));
+      const talk = {};utterances.forEach(u => talk[u.speaker] = (talk[u.speaker] || 0) + (u.end - u.start));
+      await save({status: 'completed', utterances, talk, summary: j.summary || '', duration: r.duration || Math.round((j.audio_duration || 0) * 1000)});
+      return;
+    }
+  }catch(e){await save({status: 'error', error: e.message === 'Failed to fetch' ? 'Could not reach AssemblyAI. Check your connection.' : e.message, tid: e.fatal ? null : r.tid})}
+}
+
+// ---------- recording ----------
+let mr, chunks, t0, timer, marks, wake, stream;
+$('#recBtn').onclick = async () => {
+  try{stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: true}})}
+  catch(e){alertBox('Microphone blocked. Allow microphone access for this site in your browser settings.');return}
+  const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+  mr = new MediaRecorder(stream, type ? {mimeType: type} : {});
+  chunks = [];marks = [];t0 = Date.now();
+  mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+  mr.onstop = saveRecording;
+  mr.start(1000);
+  try{wake = await navigator.wakeLock?.request('screen')}catch{}
+  $('#recbar').hidden = false;$('#recBtn').disabled = true;
+  timer = setInterval(() => $('#clock').textContent = fmt(Date.now() - t0), 500);
+};
+$('#markBtn').onclick = () => {marks.push(Date.now() - t0);$('#markBtn').textContent = `Bookmark (${marks.length})`};
+$('#stopBtn').onclick = () => {mr?.state !== 'inactive' && mr.stop();stream?.getTracks().forEach(t => t.stop())};
+document.addEventListener('visibilitychange', async () => {if (document.visibilityState === 'visible' && mr?.state === 'recording'){try{wake = await navigator.wakeLock?.request('screen')}catch{}}});
+async function saveRecording(){
+  clearInterval(timer);wake?.release?.().catch(() => {});
+  $('#recbar').hidden = true;$('#recBtn').disabled = false;$('#markBtn').textContent = 'Bookmark';
+  const blob = new Blob(chunks, {type: mr.mimeType || 'audio/webm'});
+  await addRecording(blob, 'Meeting ' + new Date().toLocaleDateString([], {month: 'short', day: 'numeric'}), Date.now() - t0, marks);
+}
+async function addRecording(blob, title, duration, bookmarks){
+  const r = {id: crypto.randomUUID(), title, created: Date.now(), duration, bookmarks: bookmarks || [], status: 'new', names: {}};
+  await putAudio(r.id, blob);await putMeta(r);await refresh();await open(r.id);
+  if (ls.get('key', '')) transcribe(r);
+}
+
+// ---------- import ----------
+$('#importBtn').onclick = () => $('#file').click();
+$('#file').onchange = async e => {
+  const f = e.target.files[0];if (!f) return;e.target.value = '';
+  const dur = await new Promise(res => {const a = new Audio();a.preload = 'metadata';a.onloadedmetadata = () => res(isFinite(a.duration) ? Math.round(a.duration * 1000) : 0);a.onerror = () => res(0);a.src = URL.createObjectURL(f)});
+  await addRecording(f, f.name.replace(/\.[^.]+$/, ''), dur, []);
+};
+
+function alertBox(msg){const d = $('#detail');const p = document.createElement('p');p.className = 'status';p.textContent = msg;d.prepend(p);$('#main').classList.add('showdetail')}
+
+// resume any transcriptions that were in flight when the page closed
+refresh().then(() => {renderDetail();recs.filter(r => ['uploading', 'queued', 'processing'].includes(r.status)).forEach(r => {if (r.status === 'uploading' && !r.tid) r.status = 'new';else transcribe(r)})});
+navigator.storage?.persist?.();
+}
+</script>
+</body>
+</html>
