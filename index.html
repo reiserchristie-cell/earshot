@@ -117,13 +117,13 @@ dialog::backdrop{background:rgb(0 0 0/.45)}
   </form>
 </dialog>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js"></script>
 <script>
 {
 // Supabase project for syncing between devices. These two values are public by design;
 // row-level security plus your login protect the data.
-const SB_URL = '';
-const SB_KEY = '';
+const SB_URL = 'https://ulqdxfacvrtrwekrimdh.supabase.co';
+const SB_KEY = 'sb_publishable_p6d5SK1jxQLyXVjBPFiBzQ_5SAAtvAh';
 const API = 'https://api.assemblyai.com/v2';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
