@@ -79,6 +79,7 @@ dialog::backdrop{background:rgb(0 0 0/.45)}
 <main id="main">
   <section id="list">
     <input id="q" type="search" placeholder="Search every meeting" autocomplete="off">
+    <div id="syncLine" class="mute" style="font-size:13px;margin-top:6px"></div>
     <div id="items"></div>
   </section>
   <section id="detail"></section>
@@ -97,6 +98,8 @@ dialog::backdrop{background:rgb(0 0 0/.45)}
     <h3>Settings</h3>
     <p class="mute">Your AssemblyAI key stays in this browser on this device only. Get it from your AssemblyAI dashboard.</p>
     <input id="keyIn" type="password" placeholder="AssemblyAI API key" autocomplete="off">
+    <h3 style="margin-top:18px">Sync</h3>
+    <div id="syncBox"></div>
     <h3 style="margin-top:18px">People I meet with</h3>
     <p class="mute">Names here show up as one-tap choices when you label speakers.</p>
     <div class="chips" id="peopleChips"></div>
@@ -114,8 +117,13 @@ dialog::backdrop{background:rgb(0 0 0/.45)}
   </form>
 </dialog>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 {
+// Supabase project for syncing between devices. These two values are public by design;
+// row-level security plus your login protect the data.
+const SB_URL = '';
+const SB_KEY = '';
 const API = 'https://api.assemblyai.com/v2';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -131,11 +139,20 @@ const db = () => dbp ??= new Promise((res, rej) => {
   r.onsuccess = () => res(r.result);r.onerror = () => rej(r.error);
 });
 const tx = async (store, mode, fn) => {const d = await db();return new Promise((res, rej) => {const t = d.transaction(store, mode), s = t.objectStore(store), r = fn(s);t.oncomplete = () => res(r?.result);t.onerror = () => rej(t.error)})};
-const putMeta = m => tx('meta', 'readwrite', s => s.put(m));
+const putLocal = m => tx('meta', 'readwrite', s => s.put(m));
+const putMeta = m => {m.updated = Date.now();const p = putLocal(m);p.then(() => syncSoon());return p};
 const allMeta = () => tx('meta', 'readonly', s => s.getAll());
 const putAudio = (id, b) => tx('audio', 'readwrite', s => s.put(b, id));
 const getAudio = id => tx('audio', 'readonly', s => s.get(id));
-const delAll = id => Promise.all([tx('meta', 'readwrite', s => s.delete(id)), tx('audio', 'readwrite', s => s.delete(id))]);
+const delLocal = id => Promise.all([tx('meta', 'readwrite', s => s.delete(id)), tx('audio', 'readwrite', s => s.delete(id))]);
+const delAll = id => {const t = ls.get('tombs', []);if (!t.includes(id)) t.push(id);ls.set('tombs', t);return delLocal(id).then(() => syncSoon())};
+async function ensureAudio(r){
+  const b = await getAudio(r.id);if (b) return b;
+  if (!r.audioPath || !sb || !session) return null;
+  const {data, error} = await sb.storage.from('audio').download(r.audioPath);
+  if (error || !data) return null;
+  await putAudio(r.id, data);return data;
+}
 
 let recs = [], cur = null, people = ls.get('people', []);
 
@@ -169,7 +186,8 @@ let audioUrl;
 async function open(id, seekMs){
   cur = recs.find(r => r.id === id);if (!cur) return;
   $('#main').classList.add('showdetail');renderList();
-  const blob = await getAudio(id);
+  const blob = await ensureAudio(cur);
+  if (cur?.id !== id) return;
   if (audioUrl) URL.revokeObjectURL(audioUrl);
   audioUrl = blob ? URL.createObjectURL(blob) : '';
   renderDetail();
@@ -198,6 +216,7 @@ function renderDetail(){
       ${r.status === 'completed' ? `<button id="expTxt">Export text</button><button id="copyBtn">Copy transcript</button>` : ''}
       <button id="delBtn">Delete</button>
     </div>
+    ${r.audioError ? `<p class="status">${esc(r.audioError)}</p>` : ''}
     ${r.status === 'error' ? `<p class="status">Transcription failed: ${esc(r.error)}</p>` : ''}
     ${['uploading', 'queued', 'processing'].includes(r.status) ? `<p class="status">Transcribing. A one-hour meeting usually takes a few minutes. You can leave this page open and look at other things.</p>` : ''}
     ${spk ? `<div class="panel"><h3>Who talked</h3><div class="speakers">${spk}</div></div>` : ''}
@@ -235,7 +254,7 @@ function renameSpeaker(r, spk){
     if (dlg.returnValue !== 'ok') return;
     const n = $('#spkIn').value.trim();
     r.names = r.names || {};
-    if (n){r.names[spk] = n;if (!people.includes(n)){people.push(n);ls.set('people', people)}} else delete r.names[spk];
+    if (n){r.names[spk] = n;if (!people.includes(n)){people.push(n);savePeople()}} else delete r.names[spk];
     putMeta(r);renderDetail();renderList();
   };
   dlg.returnValue = '';dlg.showModal();
@@ -243,9 +262,9 @@ function renameSpeaker(r, spk){
 
 // ---------- settings ----------
 function renderPeople(){$('#peopleChips').innerHTML = people.map(p => `<button type="button" data-p="${esc(p)}">${esc(p)} ✕</button>`).join('') || '<span class="mute">None yet.</span>'}
-$('#setBtn').onclick = () => {$('#keyIn').value = ls.get('key', '');renderPeople();$('#setDlg').showModal()};
-$('#peopleChips').onclick = e => {const b = e.target.closest('button');if (b){people = people.filter(p => p !== b.dataset.p);ls.set('people', people);renderPeople()}};
-$('#addPerson').onclick = () => {const n = $('#personIn').value.trim();if (n && !people.includes(n)){people.push(n);ls.set('people', people)}$('#personIn').value = '';renderPeople()};
+$('#setBtn').onclick = () => {$('#keyIn').value = ls.get('key', '');renderPeople();renderSyncBox();$('#setDlg').showModal()};
+$('#peopleChips').onclick = e => {const b = e.target.closest('button');if (b){people = people.filter(p => p !== b.dataset.p);savePeople();renderPeople()}};
+$('#addPerson').onclick = () => {const n = $('#personIn').value.trim();if (n && !people.includes(n)){people.push(n);savePeople()}$('#personIn').value = '';renderPeople()};
 $('#setDlg').onclose = () => {if ($('#setDlg').returnValue === 'ok') ls.set('key', $('#keyIn').value.trim())};
 
 // ---------- transcription (AssemblyAI) ----------
@@ -257,7 +276,8 @@ async function transcribe(r){
     let tid = r.tid;
     if (!tid){
       await save({status: 'uploading', error: ''});
-      const blob = await getAudio(r.id);
+      const blob = await ensureAudio(r);
+      if (!blob) throw new Error('The audio is not on this device yet. Open it again once sync finishes.');
       const up = await fetch(API + '/upload', {method: 'POST', headers: {authorization: key}, body: blob});
       if (!up.ok) throw new Error(up.status === 401 ? 'AssemblyAI did not accept the key. Check it in Settings.' : 'Upload failed (' + up.status + ')');
       const {upload_url} = await up.json();
@@ -287,7 +307,7 @@ $('#recBtn').onclick = async () => {
   try{stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: true}})}
   catch(e){alertBox('Microphone blocked. Allow microphone access for this site in your browser settings.');return}
   const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
-  mr = new MediaRecorder(stream, type ? {mimeType: type} : {});
+  mr = new MediaRecorder(stream, Object.assign({audioBitsPerSecond: 48000}, type ? {mimeType: type} : {}));
   chunks = [];marks = [];t0 = Date.now();
   mr.ondataavailable = e => e.data.size && chunks.push(e.data);
   mr.onstop = saveRecording;
@@ -320,6 +340,98 @@ $('#file').onchange = async e => {
 };
 
 function alertBox(msg){const d = $('#detail');const p = document.createElement('p');p.className = 'status';p.textContent = msg;d.prepend(p);$('#main').classList.add('showdetail')}
+
+// ---------- sync (Supabase) ----------
+const sb = SB_URL && SB_KEY && window.supabase ? window.supabase.createClient(SB_URL, SB_KEY) : null;
+let session = null, syncing = false, again = false, syncTimer, lastSync = 0, syncErr = '';
+function savePeople(){ls.set('people', people);ls.set('peopleUpdated', Date.now());syncSoon()}
+function syncSoon(){clearTimeout(syncTimer);syncTimer = setTimeout(sync, 1500)}
+function syncLine(){
+  const el = $('#syncLine');
+  if (!sb){el.textContent = '';return}
+  if (!session){el.innerHTML = 'Not syncing. <a href="#" id="syncLink">Sign in</a>';$('#syncLink').onclick = e => {e.preventDefault();$('#setBtn').click()};return}
+  el.textContent = syncing ? 'Syncing…' : syncErr ? 'Sync problem: ' + syncErr : lastSync ? 'Synced ' + new Date(lastSync).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) : '';
+}
+function renderSyncBox(){
+  const box = $('#syncBox');
+  if (!sb){box.innerHTML = '<p class="mute">Sync is not set up yet.</p>';return}
+  if (session){
+    box.innerHTML = `<p class="mute">Signed in as ${esc(session.user.email)}. Meetings, names and audio sync between your devices.</p><div class="row"><button type="button" id="syncNow">Sync now</button><button type="button" id="signOut">Sign out</button></div>`;
+    $('#syncNow').onclick = () => sync();
+    $('#signOut').onclick = async () => {await sb.auth.signOut();renderSyncBox()};
+  } else {
+    box.innerHTML = `<p class="mute">Sign in with the email and password you set up in Supabase.</p><input id="sbEmail" type="email" placeholder="Email" autocomplete="username" style="margin-bottom:8px"><input id="sbPass" type="password" placeholder="Password" autocomplete="current-password"><div class="row" style="margin-top:8px"><button type="button" class="primary" id="signIn">Sign in</button><span class="mute" id="signMsg"></span></div>`;
+    $('#signIn').onclick = async () => {
+      $('#signMsg').textContent = 'Signing in…';
+      const {error} = await sb.auth.signInWithPassword({email: $('#sbEmail').value.trim(), password: $('#sbPass').value});
+      $('#signMsg').textContent = error ? 'That did not work: ' + error.message : '';
+      if (!error) renderSyncBox();
+    };
+  }
+}
+async function uploadAudio(r){
+  const blob = await getAudio(r.id);if (!blob) return false;
+  const path = session.user.id + '/' + r.id;
+  const {error} = await sb.storage.from('audio').upload(path, blob, {upsert: true, contentType: blob.type || 'audio/mp4'});
+  if (error){if (!/size|large|413/i.test(error.message)) throw error;r.audioError = 'Audio too big to sync (50 MB limit). The transcript still syncs.';return true}
+  r.audioPath = path;delete r.audioError;return true;
+}
+async function sync(){
+  if (!sb || !session) return syncLine();
+  if (syncing){again = true;return}
+  syncing = true;syncErr = '';syncLine();
+  try{
+    // deletions made on this device
+    const tombs = ls.get('tombs', []);
+    for (const id of tombs){
+      const {error} = await sb.from('meetings').upsert({id, data: {}, updated: Date.now(), deleted: true});
+      if (error) throw error;
+      await sb.storage.from('audio').remove([session.user.id + '/' + id]);
+    }
+    ls.set('tombs', []);
+    const {data: rows, error} = await sb.from('meetings').select('id,data,updated,deleted');
+    if (error) throw error;
+    const local = await allMeta(), byId = Object.fromEntries(local.map(r => [r.id, r]));
+    let changed = false, touched = new Set();
+    for (const row of rows){
+      const l = byId[row.id];
+      if (row.deleted){if (l){await delLocal(row.id);changed = true;touched.add(row.id)}continue}
+      if (!l || row.updated > (l.updated || 0)){await putLocal(row.data);changed = true;touched.add(row.id)}
+    }
+    const remote = Object.fromEntries(rows.map(r => [r.id, r]));
+    for (const l of local){
+      const rr = remote[l.id];
+      if (rr?.deleted) continue;
+      if (!l.audioPath && !l.audioError && await uploadAudio(l)){l.updated = Date.now();await putLocal(l)}
+      if (!rr || (l.updated || 0) > rr.updated){
+        const {error} = await sb.from('meetings').upsert({id: l.id, data: l, updated: l.updated || Date.now(), deleted: false});
+        if (error) throw error;
+      }
+    }
+    // people list
+    const {data: pr} = await sb.from('prefs').select('data,updated').maybeSingle();
+    const pu = ls.get('peopleUpdated', 0);
+    if (pr && pr.updated > pu){people = pr.data.people || [];ls.set('people', people);ls.set('peopleUpdated', pr.updated)}
+    else if (!pr || pu > pr.updated){await sb.from('prefs').upsert({data: {people}, updated: pu || Date.now()})}
+    lastSync = Date.now();
+    if (changed){
+      await refresh();
+      if (cur && touched.has(cur.id)){
+        cur = recs.find(r => r.id === cur.id) || null;
+        if (!cur) $('#main').classList.remove('showdetail');
+        if (document.activeElement?.id !== 'title') renderDetail();
+      } else if (cur) cur = recs.find(r => r.id === cur.id) || cur;
+    }
+  }catch(e){syncErr = navigator.onLine ? (e.message || 'unknown error') : 'offline, will retry'}
+  syncing = false;syncLine();
+  if (again){again = false;syncSoon()}
+}
+if (sb){
+  sb.auth.onAuthStateChange((ev, s) => {session = s;syncLine();if (s) syncSoon()});
+  setInterval(() => {if (document.visibilityState === 'visible') sync()}, 60000);
+  document.addEventListener('visibilitychange', () => {if (document.visibilityState === 'visible') syncSoon()});
+  addEventListener('online', syncSoon);
+}
 
 // resume any transcriptions that were in flight when the page closed
 refresh().then(() => {renderDetail();recs.filter(r => ['uploading', 'queued', 'processing'].includes(r.status)).forEach(r => {if (r.status === 'uploading' && !r.tid) r.status = 'new';else transcribe(r)})});
