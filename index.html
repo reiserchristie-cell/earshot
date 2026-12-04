@@ -281,9 +281,13 @@ async function transcribe(r){
       const up = await fetch(API + '/upload', {method: 'POST', headers: {authorization: key}, body: blob});
       if (!up.ok) throw new Error(up.status === 401 ? 'AssemblyAI did not accept the key. Check it in Settings.' : 'Upload failed (' + up.status + ')');
       const {upload_url} = await up.json();
-      const job = await fetch(API + '/transcript', {method: 'POST', headers: {authorization: key, 'content-type': 'application/json'},
-        body: JSON.stringify({audio_url: upload_url, speaker_labels: true, summarization: true, summary_model: 'informative', summary_type: 'bullets'})});
-      const j = await job.json();
+      // Model + summary format per AssemblyAI docs (Dec 2026). If the summary add-on is refused, retry without it so speaker labels still work.
+      const startJob = withSummary => fetch(API + '/transcript', {method: 'POST', headers: {authorization: key, 'content-type': 'application/json'},
+        body: JSON.stringify(Object.assign({audio_url: upload_url, speech_models: ['assemblyai-stt-3-7'], speaker_labels: true},
+          withSummary ? {speech_understanding: {request: {summarization: {summary_type: 'bullets'}}}} : {}))});
+      let job = await startJob(true), j = await job.json();
+      if (!job.ok && /summar|speech_understanding/i.test(j.error || '')){job = await startJob(false);j = await job.json()}
+      if (!job.ok && /speech_model/i.test(j.error || '')){job = await fetch(API + '/transcript', {method: 'POST', headers: {authorization: key, 'content-type': 'application/json'}, body: JSON.stringify({audio_url: upload_url, speaker_labels: true})});j = await job.json()}
       if (!job.ok) throw new Error(j.error || 'Could not start transcription (' + job.status + ')');
       tid = j.id;await save({tid, status: 'queued'});
     }
@@ -295,7 +299,7 @@ async function transcribe(r){
       if (j.status !== 'completed'){if (r.status !== j.status) await save({status: j.status});continue}
       const utterances = (j.utterances || []).map(u => ({speaker: u.speaker, start: u.start, end: u.end, text: u.text}));
       const talk = {};utterances.forEach(u => talk[u.speaker] = (talk[u.speaker] || 0) + (u.end - u.start));
-      await save({status: 'completed', utterances, talk, summary: j.summary || '', duration: r.duration || Math.round((j.audio_duration || 0) * 1000)});
+      await save({status: 'completed', utterances, talk, summary: j.speech_understanding?.response?.summarization?.summary || j.summary || '', duration: r.duration || Math.round((j.audio_duration || 0) * 1000)});
       return;
     }
   }catch(e){await save({status: 'error', error: e.message === 'Failed to fetch' ? 'Could not reach AssemblyAI. Check your connection.' : e.message, tid: e.fatal ? null : r.tid})}
