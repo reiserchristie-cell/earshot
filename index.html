@@ -51,6 +51,15 @@ audio{width:100%;margin-top:8px}
 .utt .t{font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
 .bm{font-size:14px;color:var(--red);font-weight:600;padding:4px 8px}
 .summary{white-space:pre-wrap}
+.notes h4{font-size:15px;margin:16px 0 6px}
+.notes ul{margin:0;padding-left:20px}
+.notes li{margin:4px 0}
+.ai{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line)}
+.ai input{width:20px;height:20px;margin-top:3px;flex:none}
+.ai.done .task{text-decoration:line-through;color:var(--mute)}
+.owner{font-size:13px;font-weight:600;color:var(--teal)}
+.tl{font-size:13px;color:var(--teal);cursor:pointer;white-space:nowrap;font-variant-numeric:tabular-nums}
+.chap{display:flex;gap:10px;padding:3px 0;cursor:pointer}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 #recbar{position:fixed;left:0;right:0;bottom:0;background:var(--ink);color:var(--bg);display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:center;padding:14px 16px calc(14px + env(safe-area-inset-bottom,0px))}
 #recbar[hidden]{display:none}
@@ -220,7 +229,7 @@ function renderDetail(){
     ${r.status === 'error' ? `<p class="status">Transcription failed: ${esc(r.error)}</p>` : ''}
     ${['uploading', 'queued', 'processing'].includes(r.status) ? `<p class="status">Transcribing. A one-hour meeting usually takes a few minutes. You can leave this page open and look at other things.</p>` : ''}
     ${spk ? `<div class="panel"><h3>Who talked</h3><div class="speakers">${spk}</div></div>` : ''}
-    ${r.summary ? `<div class="panel"><h3>Summary</h3><div class="summary">${esc(r.summary)}</div></div>` : ''}
+    ${r.status === 'completed' ? notesHtml(r) : ''}
     ${utts ? `<h3 style="margin-top:20px">Transcript</h3><p class="mute">Tap any line to jump there.</p><div id="utts">${utts}</div>` : (bms.length ? `<div class="panel"><h3>Bookmarks</h3>${bms.map(b => `<div class="bm" data-ms="${b}">⚑ ${fmt(b)}</div>`).join('')}</div>` : '')}`;
   $('#back').onclick = () => {$('#main').classList.remove('showdetail')};
   $('#title').onchange = e => {r.title = e.target.value.trim() || 'Untitled meeting';putMeta(r);renderList()};
@@ -229,6 +238,8 @@ function renderDetail(){
   $('#expTxt') && ($('#expTxt').onclick = () => {const a = document.createElement('a');a.href = URL.createObjectURL(new Blob([asText(r)], {type: 'text/plain'}));a.download = r.title.replace(/[^\w\- ]+/g, '') + '.txt';a.click()});
   $('#copyBtn') && ($('#copyBtn').onclick = e => navigator.clipboard.writeText(asText(r)).then(() => e.target.textContent = 'Copied', () => e.target.textContent = 'Copy failed'));
   d.querySelectorAll('.spk').forEach(b => b.onclick = () => renameSpeaker(r, b.dataset.spk));
+  $('#notesBtn') && ($('#notesBtn').onclick = () => makeNotes(r));
+  d.querySelectorAll('.ai input').forEach(cb => cb.onchange = () => {r.notes.action_items[+cb.dataset.i].done = cb.checked;cb.closest('.ai').classList.toggle('done', cb.checked);putMeta(r)});
   d.querySelectorAll('[data-ms]').forEach(el => el.onclick = () => seek(+el.dataset.ms));
   const p = $('#player');
   if (p) p.ontimeupdate = () => {
@@ -239,7 +250,7 @@ function renderDetail(){
   };
 }
 function seek(ms){const p = $('#player');if (!p) return;p.currentTime = ms / 1000;p.play().catch(() => {});const el = [...document.querySelectorAll('.utt')].find(e => +e.dataset.ms >= ms - 50);el?.scrollIntoView({block: 'center', behavior: 'smooth'})}
-const asText = r => `${r.title}\n${new Date(r.created).toLocaleString()}\n\n${r.summary ? 'SUMMARY\n' + r.summary + '\n\n' : ''}TRANSCRIPT\n` + (r.utterances || []).map(u => `[${fmt(u.start)}] ${name(r, u.speaker)}: ${u.text}`).join('\n');
+const asText = r => `${r.title}\n${new Date(r.created).toLocaleString()}\n\n${r.notes ? notesText(r) + '\n' : r.summary ? 'SUMMARY\n' + r.summary + '\n\n' : ''}TRANSCRIPT\n` + (r.utterances || []).map(u => `[${fmt(u.start)}] ${name(r, u.speaker)}: ${u.text}`).join('\n');
 
 // ---------- speaker naming ----------
 function renameSpeaker(r, spk){
@@ -300,6 +311,7 @@ async function transcribe(r){
       const utterances = (j.utterances || []).map(u => ({speaker: u.speaker, start: u.start, end: u.end, text: u.text}));
       const talk = {};utterances.forEach(u => talk[u.speaker] = (talk[u.speaker] || 0) + (u.end - u.start));
       await save({status: 'completed', utterances, talk, summary: j.speech_understanding?.response?.summarization?.summary || j.summary || '', duration: r.duration || Math.round((j.audio_duration || 0) * 1000)});
+      makeNotes(r);
       return;
     }
   }catch(e){await save({status: 'error', error: e.message === 'Failed to fetch' ? 'Could not reach AssemblyAI. Check your connection.' : e.message, tid: e.fatal ? null : r.tid})}
@@ -344,6 +356,101 @@ $('#file').onchange = async e => {
 };
 
 function alertBox(msg){const d = $('#detail');const p = document.createElement('p');p.className = 'status';p.textContent = msg;d.prepend(p);$('#main').classList.add('showdetail')}
+
+// ---------- meeting notes (AssemblyAI LLM Gateway) ----------
+const LLM = 'https://llm-gateway.assemblyai.com/v1/chat/completions';
+const netErr = e => e instanceof TypeError && /fetch|load failed|network/i.test(e.message);
+const LLM_MODELS = ['claude-haiku-5-5', 'claude-sonnet-4-5-20250929'];
+const toMs = t => {const p = String(t || '').split(':').map(Number);if (p.some(isNaN) || !p.length) return null;return p.reduce((a, b) => a * 60 + b, 0) * 1000};
+const who = (r, o) => {const m = /^Speaker ([A-Z])$/.exec(o || '');return m && r.names?.[m[1]] ? r.names[m[1]] : (o || '')};
+const tl = t => {const ms = toMs(t);return ms == null ? '' : `<span class="tl" data-ms="${ms}">${esc(fmt(ms))}</span>`};
+const NOTE_SCHEMA = {type: 'object', additionalProperties: false, required: ['summary', 'key_points', 'decisions', 'action_items', 'open_questions', 'chapters'], properties: {
+  summary: {type: 'string'},
+  key_points: {type: 'array', items: {type: 'object', additionalProperties: false, required: ['text', 'time'], properties: {text: {type: 'string'}, time: {type: 'string'}}}},
+  decisions: {type: 'array', items: {type: 'object', additionalProperties: false, required: ['text', 'time'], properties: {text: {type: 'string'}, time: {type: 'string'}}}},
+  action_items: {type: 'array', items: {type: 'object', additionalProperties: false, required: ['task', 'owner', 'due', 'time'], properties: {task: {type: 'string'}, owner: {type: 'string'}, due: {type: 'string'}, time: {type: 'string'}}}},
+  open_questions: {type: 'array', items: {type: 'string'}},
+  chapters: {type: 'array', items: {type: 'object', additionalProperties: false, required: ['title', 'time'], properties: {title: {type: 'string'}, time: {type: 'string'}}}}}};
+function notesPrompt(r){
+  const lines = (r.utterances || []).map(u => `[${fmt(u.start)}] ${name(r, u.speaker)}: ${u.text}`).join('\n');
+  return `You are writing meeting notes from a transcript. Each line is "[timestamp] Speaker: words". Speaker names may be generic labels like "Speaker A"; keep them exactly as written.
+
+Return JSON with:
+- summary: 3 to 6 sentences on what the meeting was about and where it landed.
+- key_points: the most important points discussed (up to 10), each with the timestamp where it comes up.
+- decisions: things the group actually agreed or decided (empty if none).
+- action_items: concrete follow-ups. task = what needs doing, starting with a verb. owner = the speaker label or name who took it on, exactly as written in the transcript, or "" if unclear. due = the deadline if one was said, else "". time = timestamp where it was assigned.
+- open_questions: unresolved questions or things to follow up on (empty if none).
+- chapters: 3 to 8 topic sections in order, each a short title and its starting timestamp.
+Timestamps must be copied from the transcript, like "12:34". Use only what is in the transcript; do not invent names, dates or tasks. Write plainly.
+
+Meeting title: ${r.title}
+
+TRANSCRIPT
+${lines}`;
+}
+async function callLLM(key, body){
+  for (const auth of [key, 'Bearer ' + key]){
+    const res = await fetch(LLM, {method: 'POST', headers: {authorization: auth, 'content-type': 'application/json'}, body: JSON.stringify(body)});
+    if (res.status === 401 && !auth.startsWith('Bearer')) continue;
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(j.error?.message || j.error || j.message || 'AI notes failed (' + res.status + ')'), {status: res.status});
+    return j.choices?.[0]?.message?.content || '';
+  }
+}
+function parseNotes(txt){
+  if (typeof txt !== 'string') txt = Array.isArray(txt) ? txt.map(p => p.text || '').join('') : String(txt);
+  const a = txt.indexOf('{'), b = txt.lastIndexOf('}');
+  const n = JSON.parse(txt.slice(a, b + 1));
+  for (const k of ['key_points', 'decisions', 'action_items', 'open_questions', 'chapters']) if (!Array.isArray(n[k])) n[k] = [];
+  n.summary = String(n.summary || '');
+  return n;
+}
+async function makeNotes(r){
+  const key = ls.get('key', '');
+  if (!key){$('#setBtn').click();return}
+  if (!r.utterances?.length) return;
+  const save = async patch => {Object.assign(r, patch);await putMeta(r);if (cur?.id === r.id) renderDetail()};
+  await save({notesStatus: 'working', notesError: ''});
+  const msgs = [{role: 'user', content: notesPrompt(r)}];
+  const rf = {type: 'json_schema', json_schema: {name: 'meeting_notes', schema: NOTE_SCHEMA, strict: true}};
+  let lastErr;
+  for (const model of LLM_MODELS){
+    for (const withFormat of [true, false]){
+      try{
+        const body = {model, messages: msgs, max_tokens: 4000};
+        if (withFormat) body.response_format = rf;
+        const notes = parseNotes(await callLLM(key, body));
+        const old = r.notes?.action_items || [];
+        notes.action_items.forEach(a => a.done = !!old.find(o => o.task === a.task)?.done);
+        notes.made = Date.now();notes.model = model;
+        await save({notes, notesStatus: '', notesError: ''});
+        return;
+      }catch(e){lastErr = e;if (e.status === 401 || netErr(e)) break}
+    }
+    if (lastErr?.status === 401 || netErr(lastErr)) break;
+  }
+  await save({notesStatus: 'error', notesError: netErr(lastErr) ? 'Could not reach the AssemblyAI notes service from this browser.' : (lastErr?.message || 'unknown error')});
+}
+function notesHtml(r){
+  const n = r.notes, busy = r.notesStatus === 'working';
+  const btn = `<button id="notesBtn">${busy ? 'Writing notes…' : n ? 'Redo notes' : 'Write meeting notes'}</button>`;
+  const err = r.notesStatus === 'error' ? `<p class="status">Notes failed: ${esc(r.notesError)}</p>` : '';
+  if (!n) return `<div class="panel notes"><h3>Meeting notes</h3>${r.summary ? `<div class="summary">${esc(r.summary)}</div>` : ''}${err}<div class="row" style="margin-top:10px">${btn}</div></div>`;
+  const list = (title, arr) => arr.length ? `<h4>${title}</h4><ul>${arr.map(x => `<li>${esc(x.text)} ${tl(x.time)}</li>`).join('')}</ul>` : '';
+  const ais = n.action_items.length ? `<h4>Action items</h4>${n.action_items.map((a, i) => `<label class="ai${a.done ? ' done' : ''}"><input type="checkbox" data-i="${i}" ${a.done ? 'checked' : ''}><span><span class="task">${esc(a.task)}</span><br>${a.owner ? `<span class="owner">${esc(who(r, a.owner))}</span> ` : ''}${a.due ? `<span class="mute">due ${esc(a.due)}</span> ` : ''}${tl(a.time)}</span></label>`).join('')}` : '';
+  const qs = n.open_questions.length ? `<h4>Open questions</h4><ul>${n.open_questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : '';
+  const ch = n.chapters.length ? `<h4>Chapters</h4>${n.chapters.map(c => {const ms = toMs(c.time);return `<div class="chap" ${ms == null ? '' : `data-ms="${ms}"`}><span class="tl">${ms == null ? '' : esc(fmt(ms))}</span><span>${esc(c.title)}</span></div>`}).join('')}` : '';
+  return `<div class="panel notes"><h3>Meeting notes</h3><div class="summary">${esc(n.summary)}</div>${ais}${list('Key points', n.key_points)}${list('Decisions', n.decisions)}${qs}${ch}${err}<div class="row" style="margin-top:14px">${btn}<span class="mute">Renamed speakers? Redo notes to use the new names everywhere.</span></div></div>`;
+}
+function notesText(r){
+  const n = r.notes, t = x => toMs(x) == null ? '' : ` [${fmt(toMs(x))}]`;
+  return `SUMMARY\n${n.summary}\n` +
+    (n.action_items.length ? `\nACTION ITEMS\n${n.action_items.map(a => `${a.done ? '[x]' : '[ ]'} ${a.task}${a.owner ? ' (' + who(r, a.owner) + ')' : ''}${a.due ? ', due ' + a.due : ''}`).join('\n')}\n` : '') +
+    (n.key_points.length ? `\nKEY POINTS\n${n.key_points.map(k => '- ' + k.text + t(k.time)).join('\n')}\n` : '') +
+    (n.decisions.length ? `\nDECISIONS\n${n.decisions.map(k => '- ' + k.text + t(k.time)).join('\n')}\n` : '') +
+    (n.open_questions.length ? `\nOPEN QUESTIONS\n${n.open_questions.map(q => '- ' + q).join('\n')}\n` : '');
+}
 
 // ---------- sync (Supabase) ----------
 const sb = SB_URL && SB_KEY && window.supabase ? window.supabase.createClient(SB_URL, SB_KEY) : null;
