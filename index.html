@@ -390,13 +390,13 @@ TRANSCRIPT
 ${lines}`;
 }
 async function callLLM(key, body){
-  for (const auth of [key, 'Bearer ' + key]){
-    const res = await fetch(LLM, {method: 'POST', headers: {authorization: auth, 'content-type': 'application/json'}, body: JSON.stringify(body)});
-    if (res.status === 401 && !auth.startsWith('Bearer')) continue;
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error(j.error?.message || j.error || j.message || 'AI notes failed (' + res.status + ')'), {status: res.status});
-    return j.choices?.[0]?.message?.content || '';
+  const res = await fetch(LLM, {method: 'POST', headers: {authorization: key, 'content-type': 'application/json'}, body: JSON.stringify(body)});
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok){
+    const det = (j.metadata?.errors || []).map(e => typeof e === 'string' ? e : (e.message || e.field || JSON.stringify(e))).join('; ');
+    throw Object.assign(new Error((j.error?.message || j.message || j.error || 'AI notes failed (' + res.status + ')') + (det ? ' (' + det + ')' : '')), {status: res.status});
   }
+  return j.choices?.[0]?.message?.content || '';
 }
 function parseNotes(txt){
   if (typeof txt !== 'string') txt = Array.isArray(txt) ? txt.map(p => p.text || '').join('') : String(txt);
@@ -412,24 +412,28 @@ async function makeNotes(r){
   if (!r.utterances?.length) return;
   const save = async patch => {Object.assign(r, patch);await putMeta(r);if (cur?.id === r.id) renderDetail()};
   await save({notesStatus: 'working', notesError: ''});
-  const msgs = [{role: 'user', content: notesPrompt(r)}];
+  const prompt = notesPrompt(r);
   const rf = {type: 'json_schema', json_schema: {name: 'meeting_notes', schema: NOTE_SCHEMA, strict: true}};
-  let lastErr;
+  const plain = prompt + '\n\nReply with only the JSON object, no other text. Keys: summary (string), key_points [{text,time}], decisions [{text,time}], action_items [{task,owner,due,time}], open_questions [string], chapters [{title,time}].';
+  // Try the richest request first, then simpler shapes, so one rejected option never blocks the notes.
+  const tries = [];
   for (const model of LLM_MODELS){
-    for (const withFormat of [true, false]){
-      try{
-        const body = {model, messages: msgs, max_tokens: 4000};
-        if (withFormat) body.response_format = rf;
-        const notes = parseNotes(await callLLM(key, body));
-        const old = r.notes?.action_items || [];
-        notes.action_items.forEach(a => a.done = !!old.find(o => o.task === a.task)?.done);
-        notes.made = Date.now();notes.model = model;
-        await save({notes, notesStatus: '', notesError: ''});
-        return;
-      }catch(e){lastErr = e;if (e.status === 401 || netErr(e)) break}
-    }
-    if (lastErr?.status === 401 || netErr(lastErr)) break;
+    tries.push({model, messages: [{role: 'user', content: prompt}], max_tokens: 4000, response_format: rf});
+    tries.push({model, messages: [{role: 'user', content: plain}], max_tokens: 4000});
+    tries.push({model, prompt: plain});
   }
+  const errs = [];let lastErr;
+  for (const body of tries){
+    try{
+      const notes = parseNotes(await callLLM(key, body));
+      const old = r.notes?.action_items || [];
+      notes.action_items.forEach(a => a.done = !!old.find(o => o.task === a.task)?.done);
+      notes.made = Date.now();notes.model = body.model;
+      await save({notes, notesStatus: '', notesError: ''});
+      return;
+    }catch(e){lastErr = e;if (!errs.includes(e.message)) errs.push(e.message);if (e.status === 401 || netErr(e)) break}
+  }
+  lastErr = lastErr && Object.assign(lastErr, {message: errs.join(' | ')});
   await save({notesStatus: 'error', notesError: netErr(lastErr) ? 'Could not reach the AssemblyAI notes service from this browser.' : (lastErr?.message || 'unknown error')});
 }
 function notesHtml(r){
