@@ -434,6 +434,7 @@ async function makeNotes(r){
     }catch(e){lastErr = e;if (!errs.includes(e.message)) errs.push(e.message);if (e.status === 401 || netErr(e)) break}
   }
   lastErr = lastErr && Object.assign(lastErr, {message: errs.join(' | ')});
+  if (/does not have access/i.test(lastErr?.message || '')) lastErr.message = 'Your AssemblyAI account needs a card and a small balance for AI notes. The free credits only cover transcription. Add funds under Settings > Billing on assemblyai.com, then tap Write meeting notes again.';
   await save({notesStatus: 'error', notesError: netErr(lastErr) ? 'Could not reach the AssemblyAI notes service from this browser.' : (lastErr?.message || 'unknown error')});
 }
 function notesHtml(r){
